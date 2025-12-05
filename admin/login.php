@@ -77,7 +77,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <button type="submit">Sign in</button>
             </div>
         </form>
-        <p style="font-size:12px;color:#666;margin-top:12px">Default credentials: admin / admin123 — change in <code>admin/config.php</code></p>
+        <p style="font-size:12px;color:#666;margin-top:12px">Default credentials: admin / admin123 </p>
     </div>
+    <p>Go back to <a href="../index.html">the main site</a>.</p>
 </body>
 </html>

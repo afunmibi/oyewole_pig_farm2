@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Admin Login - Oyewole Farms</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gradient-to-br from-blue-50 to-blue-100 min-h-screen flex items-center justify-center">
+    <div class="w-full max-w-md">
+        <div class="bg-white rounded-2xl shadow-2xl p-8 border-t-4 border-blue-600">
+            <div class="text-center mb-8">
+                <div class="text-5xl mb-3">🔐</div>
+                <h1 class="text-3xl font-bold text-gray-800">Admin Login</h1>
+                <p class="text-gray-500 mt-2">Oyewole Farms Management</p>
+            </div>
+
+            <!-- Form submits directly to localhost/XAMPP login handler (no fetch needed) -->
+            <form method="post" action="http://localhost/dashboard/projects/oyewole_pig_farm2/admin/login.php" class="space-y-4">
+                <div>
+                    <label class="block text-sm font-semibold text-gray-700 mb-2">Username</label>
+                    <input type="text" name="username" required autofocus class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 transition-colors" placeholder="Enter username">
+                </div>
+
+                <div>
+                    <label class="block text-sm font-semibold text-gray-700 mb-2">Password</label>
+                    <input type="password" name="password" required class="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500 transition-colors" placeholder="Enter password">
+                </div>
+
+                <button type="submit" class="w-full bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white font-bold py-3 px-4 rounded-lg transition-all duration-200 mt-6 shadow-lg">
+                    Sign In
+                </button>
+            </form>
+
+            <div class="mt-6 pt-6 border-t border-gray-200">
+                <p class="text-center text-sm text-gray-600">
+                    <span class="font-semibold">Demo Credentials:</span><br>
+                    <code class="bg-gray-100 px-2 py-1 rounded text-blue-700">admin</code> / 
+                    <code class="bg-gray-100 px-2 py-1 rounded text-blue-700">admin123</code>
+                </p>
+            </div>
+
+            <div class="mt-6 text-center">
+                <a href="../index.html" class="text-blue-600 hover:text-blue-700 font-semibold text-sm">← Back to Store</a>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

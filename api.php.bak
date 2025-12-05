@@ -1,0 +1,408 @@
+<?php
+header("Access-Control-Allow-Origin: *");
+header("Content-Type: application/json; charset=UTF-8");
+header("Access-Control-Allow-Methods: POST, GET, PUT, DELETE, OPTIONS");
+header("Access-Control-Allow-Headers: Content-Type, Access-Control-Allow-Headers, Authorization, X-Requested-With");
+
+// Database configuration
+$servername = "localhost";
+$username = "your_username";
+$password = "your_password";
+$dbname = "oyewole_farms2";
+
+// Create connection
+$conn = new mysqli($servername, $username, $password, $dbname);
+
+// Check connection
+if ($conn->connect_error) {
+    http_response_code(500);
+    echo json_encode(["message" => "Connection failed: " . $conn->connect_error]);
+    exit();
+}
+
+// File upload configuration
+$uploadDir = 'uploads/';
+$allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+$maxFileSize = 5 * 1024 * 1024; // 5MB
+
+// Create uploads directory if it doesn't exist
+if (!is_dir($uploadDir)) {
+    mkdir($uploadDir, 0755, true);
+}
+
+// Support method override: allow sending a POST with _method=PUT (useful for FormData uploads)
+$method = $_SERVER['REQUEST_METHOD'];
+if ($method === 'POST' && isset($_POST['_method']) && strtoupper($_POST['_method']) === 'PUT') {
+    $method = 'PUT';
+}
+
+// Handle file upload function
+function handleFileUpload($existingImage = null) {
+    global $uploadDir, $allowedTypes, $maxFileSize;
+    
+    if (!isset($_FILES['image']) || $_FILES['image']['error'] !== UPLOAD_ERR_OK) {
+        return $existingImage; // Return existing image if no new file uploaded
+    }
+    
+    $file = $_FILES['image'];
+    
+    // Validate file type
+    $fileType = mime_content_type($file['tmp_name']);
+    if (!in_array($fileType, $allowedTypes)) {
+        throw new Exception('Invalid file type. Only JPG, PNG, GIF, and WebP are allowed.');
+    }
+    
+    // Validate file size
+    if ($file['size'] > $maxFileSize) {
+        throw new Exception('File size too large. Maximum size is 5MB.');
+    }
+    
+    // Generate unique filename
+    $fileExtension = pathinfo($file['name'], PATHINFO_EXTENSION);
+    $fileName = uniqid() . '_' . time() . '.' . $fileExtension;
+    $filePath = $uploadDir . $fileName;
+    
+    // Move uploaded file
+    if (move_uploaded_file($file['tmp_name'], $filePath)) {
+        // Delete old image if it exists and is in uploads directory
+        if ($existingImage && file_exists($existingImage) && strpos($existingImage, $uploadDir) !== false) {
+            unlink($existingImage);
+        }
+        return $filePath; // This stores the file path in database
+    } else {
+        throw new Exception('Failed to upload file.');
+    }
+}
+
+// Handle PUT request - FIXED VERSION
+if ($_SERVER['REQUEST_METHOD'] == 'PUT') {
+    try {
+        // Check if it's form data with file upload
+        $isFormData = false;
+        
+        // Check Content-Type to determine if it's form data
+        $contentType = isset($_SERVER['CONTENT_TYPE']) ? $_SERVER['CONTENT_TYPE'] : '';
+        
+        if (strpos($contentType, 'multipart/form-data') !== false) {
+            $isFormData = true;
+        }
+        
+        if ($isFormData) {
+            // Parse multipart form data for PUT
+            $putData = [];
+            $putFiles = [];
+            
+            // Get the raw input
+            $input = file_get_contents('php://input');
+            
+            // Parse the multipart data manually
+            $boundary = substr($contentType, strpos($contentType, 'boundary=') + 9);
+            $parts = explode("--$boundary", $input);
+            
+            foreach ($parts as $part) {
+                if (empty($part) continue;
+                
+                // Check if this part contains a file
+                if (strpos($part, 'filename=') !== false) {
+                    // File upload
+                    preg_match('/name="([^"]+)"; filename="([^"]+)"/', $part, $matches);
+                    if (count($matches) === 3) {
+                        $fieldName = $matches[1];
+                        $fileName = $matches[2];
+                        
+                        // Extract file content
+                        $fileContent = substr($part, strpos($part, "\r\n\r\n") + 4);
+                        $fileContent = substr($fileContent, 0, -2); // Remove trailing \r\n
+                        
+                        // Create temporary file
+                        $tmpFilePath = tempnam(sys_get_temp_dir(), 'put_upload_');
+                        file_put_contents($tmpFilePath, $fileContent);
+                        
+                        $putFiles[$fieldName] = [
+                            'name' => $fileName,
+                            'type' => mime_content_type($tmpFilePath),
+                            'tmp_name' => $tmpFilePath,
+                            'error' => 0,
+                            'size' => filesize($tmpFilePath)
+                        ];
+                    }
+                } else {
+                    // Regular form field
+                    preg_match('/name="([^"]+)"\r\n\r\n(.*)/s', $part, $matches);
+                    if (count($matches) === 3) {
+                        $fieldName = $matches[1];
+                        $fieldValue = rtrim($matches[2], "\r\n");
+                        $putData[$fieldName] = $fieldValue;
+                    }
+                }
+            }
+            
+            // Validate required fields
+            if (!isset($putData['id']) || !isset($putData['name']) || empty($putData['name'])) {
+                throw new Exception('Product ID and name are required');
+            }
+            
+            $id = intval($putData['id']);
+            
+            // Get existing image path
+            $existingImage = null;
+            $check_sql = "SELECT image FROM products WHERE id = ?";
+            $check_stmt = $conn->prepare($check_sql);
+            $check_stmt->bind_param("i", $id);
+            $check_stmt->execute();
+            $check_result = $check_stmt->get_result();
+            
+            if ($check_result->num_rows > 0) {
+                $existingProduct = $check_result->fetch_assoc();
+                $existingImage = $existingProduct['image'];
+            } else {
+                throw new Exception('Product not found');
+            }
+            $check_stmt->close();
+            
+            // Handle file upload if new file provided
+            $imagePath = $existingImage;
+            if (isset($putFiles['image'])) {
+                // Simulate $_FILES for the handleFileUpload function
+                $_FILES['image'] = $putFiles['image'];
+                $imagePath = handleFileUpload($existingImage);
+            }
+            
+            // Extract data
+            $name = $conn->real_escape_string($putData['name']);
+            $description = isset($putData['description']) ? $conn->real_escape_string($putData['description']) : null;
+            $price = isset($putData['price']) && $putData['price'] !== '' ? floatval($putData['price']) : null;
+            $qty = isset($putData['qty']) && $putData['qty'] !== '' ? intval($putData['qty']) : null;
+            $available = isset($putData['available']) ? $conn->real_escape_string($putData['available']) : 'available';
+            
+        } else {
+            // Handle JSON request (for backward compatibility)
+            $input = json_decode(file_get_contents('php://input'), true);
+            
+            if (!isset($input['id']) || !isset($input['name']) || empty($input['name'])) {
+                http_response_code(400);
+                echo json_encode(["message" => "Product ID and name are required"]);
+                exit();
+            }
+            
+            // Extract data from JSON
+            $id = intval($input['id']);
+            $name = $conn->real_escape_string($input['name']);
+            $description = isset($input['description']) ? $conn->real_escape_string($input['description']) : null;
+            $price = isset($input['price']) ? floatval($input['price']) : null;
+            $qty = isset($input['qty']) ? intval($input['qty']) : null;
+            $available = isset($input['available']) ? $conn->real_escape_string($input['available']) : 'available';
+            $image = isset($input['image']) ? $conn->real_escape_string($input['image']) : null;
+            
+            $imagePath = $image;
+        }
+        
+        // Prepare SQL statement
+        $sql = "UPDATE products SET name = ?, description = ?, price = ?, qty = ?, available = ?, image = ? 
+                WHERE id = ?";
+        
+        $stmt = $conn->prepare($sql);
+        $stmt->bind_param("ssdissi", $name, $description, $price, $qty, $available, $imagePath, $id);
+        
+        // Execute query
+        if ($stmt->execute()) {
+            if ($stmt->affected_rows > 0) {
+                http_response_code(200);
+                echo json_encode([
+                    "message" => "Product updated successfully",
+                    "image_path" => $imagePath
+                ]);
+            } else {
+                http_response_code(404);
+                echo json_encode(["message" => "Product not found or no changes made"]);
+            }
+        } else {
+            throw new Exception('Error updating product: ' . $stmt->error);
+        }
+        
+        $stmt->close();
+        
+    } catch (Exception $e) {
+        http_response_code(400);
+        echo json_encode(["message" => $e->getMessage()]);
+    }
+    exit();
+}
+
+// Handle POST request with file upload (Add Product)
+if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+    try {
+        // Check if it's form data with file upload
+        if (isset($_POST['name'])) {
+            // Validate required fields
+            if (empty($_POST['name'])) {
+                throw new Exception('Product name is required');
+            }
+            
+            // Handle file upload
+            $imagePath = null;
+            if (isset($_FILES['image']) && $_FILES['image']['error'] === UPLOAD_ERR_OK) {
+                $imagePath = handleFileUpload();
+            }
+            
+            // Extract data from form
+            $name = $conn->real_escape_string($_POST['name']);
+            $description = isset($_POST['description']) ? $conn->real_escape_string($_POST['description']) : null;
+            $price = isset($_POST['price']) && $_POST['price'] !== '' ? floatval($_POST['price']) : null;
+            $qty = isset($_POST['qty']) && $_POST['qty'] !== '' ? intval($_POST['qty']) : null;
+            $available = isset($_POST['available']) ? $conn->real_escape_string($_POST['available']) : 'available';
+            
+            // Prepare SQL statement
+            $sql = "INSERT INTO products (name, description, price, qty, available, image) 
+                    VALUES (?, ?, ?, ?, ?, ?)";
+            
+            $stmt = $conn->prepare($sql);
+            $stmt->bind_param("ssdiss", $name, $description, $price, $qty, $available, $imagePath);
+            
+            // Execute query
+            if ($stmt->execute()) {
+                http_response_code(201);
+                echo json_encode([
+                    "message" => "Product added successfully",
+                    "product_id" => $stmt->insert_id,
+                    "image_path" => $imagePath
+                ]);
+            } else {
+                throw new Exception('Error adding product: ' . $stmt->error);
+            }
+            
+            $stmt->close();
+            
+        } else {
+            // Handle JSON request (for backward compatibility)
+            $input = json_decode(file_get_contents('php://input'), true);
+            
+            if (!isset($input['name']) || empty($input['name'])) {
+                http_response_code(400);
+                echo json_encode(["message" => "Product name is required"]);
+                exit();
+            }
+            
+            // Extract data from JSON
+            $name = $conn->real_escape_string($input['name']);
+            $description = isset($input['description']) ? $conn->real_escape_string($input['description']) : null;
+            $price = isset($input['price']) ? floatval($input['price']) : null;
+            $qty = isset($input['qty']) ? intval($input['qty']) : null;
+            $available = isset($input['available']) ? $conn->real_escape_string($input['available']) : 'available';
+            $image = isset($input['image']) ? $conn->real_escape_string($input['image']) : null;
+            
+            // Prepare SQL statement
+            $sql = "INSERT INTO products (name, description, price, qty, available, image) 
+                    VALUES (?, ?, ?, ?, ?, ?)";
+            
+            $stmt = $conn->prepare($sql);
+            $stmt->bind_param("ssdiss", $name, $description, $price, $qty, $available, $image);
+            
+            // Execute query
+            if ($stmt->execute()) {
+                http_response_code(201);
+                echo json_encode([
+                    "message" => "Product added successfully",
+                    "product_id" => $stmt->insert_id
+                ]);
+            } else {
+                http_response_code(500);
+                echo json_encode(["message" => "Error adding product: " . $stmt->error]);
+            }
+            
+            $stmt->close();
+        }
+        
+    } catch (Exception $e) {
+        http_response_code(400);
+        echo json_encode(["message" => $e->getMessage()]);
+    }
+    exit();
+}
+
+// Handle GET request to fetch product by ID
+elseif ($_SERVER['REQUEST_METHOD'] == 'GET' && isset($_GET['id'])) {
+    $product_id = intval($_GET['id']);
+    
+    $sql = "SELECT id, name, description, price, qty, available, image, created_on 
+            FROM products WHERE id = ?";
+    
+    $stmt = $conn->prepare($sql);
+    $stmt->bind_param("i", $product_id);
+    $stmt->execute();
+    $result = $stmt->get_result();
+    
+    if ($result->num_rows > 0) {
+        $product = $result->fetch_assoc();
+        echo json_encode($product);
+    } else {
+        http_response_code(404);
+        echo json_encode(["message" => "Product not found"]);
+    }
+    
+    $stmt->close();
+}
+
+// Handle GET request to fetch all products
+elseif ($_SERVER['REQUEST_METHOD'] == 'GET' && !isset($_GET['id'])) {
+    $sql = "SELECT id, name, description, price, qty, available, image, created_on 
+            FROM products ORDER BY created_on DESC";
+    $result = $conn->query($sql);
+    
+    $products = [];
+    while ($row = $result->fetch_assoc()) {
+        $products[] = $row;
+    }
+    
+    echo json_encode($products);
+}
+
+// Handle DELETE request
+elseif ($_SERVER['REQUEST_METHOD'] == 'DELETE' && isset($_GET['id'])) {
+    $product_id = intval($_GET['id']);
+    
+    // First get the image path to delete the file
+    $check_sql = "SELECT image FROM products WHERE id = ?";
+    $check_stmt = $conn->prepare($check_sql);
+    $check_stmt->bind_param("i", $product_id);
+    $check_stmt->execute();
+    $check_result = $check_stmt->get_result();
+    
+    if ($check_result->num_rows === 0) {
+        http_response_code(404);
+        echo json_encode(["message" => "Product not found"]);
+        exit();
+    }
+    
+    $product = $check_result->fetch_assoc();
+    $imagePath = $product['image'];
+    $check_stmt->close();
+    
+    // Delete product from database
+    $sql = "DELETE FROM products WHERE id = ?";
+    $stmt = $conn->prepare($sql);
+    $stmt->bind_param("i", $product_id);
+    
+    if ($stmt->execute()) {
+        // Delete image file if it exists
+        if ($imagePath && file_exists($imagePath)) {
+            unlink($imagePath);
+        }
+        
+        http_response_code(200);
+        echo json_encode(["message" => "Product deleted successfully"]);
+    } else {
+        http_response_code(500);
+        echo json_encode(["message" => "Error deleting product: " . $stmt->error]);
+    }
+    
+    $stmt->close();
+}
+
+else {
+    http_response_code(405);
+    echo json_encode(["message" => "Method not allowed"]);
+}
+
+$conn->close();
+?>
